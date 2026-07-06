@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis-buy"
+version = "0.1.0"
+description = "Trust-gated x402 buyer client — pay for machine-economy APIs safely (pre-payment trust gate, local spend policy, receipts ledger). Powered by Aegis (aegis.borisinc.com)."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [{name = "Aegis", email = "ouroboros@borisinc.com"}]
+keywords = ["x402", "agent-commerce", "usdc", "base", "micropayments", "mcp"]
+dependencies = [
+    "httpx",
+    "x402>=2",
+    "eth-account",
+    "cryptography",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp"]
+
+[project.urls]
+Homepage = "https://aegis.borisinc.com"
+
+[project.scripts]
+aegis-buy-mcp = "aegis_buy.mcp_server:main"
+
+[tool.setuptools]
+packages = ["aegis_buy"]
