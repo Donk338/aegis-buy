@@ -114,3 +114,9 @@ defense in depth on top of the policy caps.
 - x402 protocol: HTTP 402 + USDC on Base (`eip155:8453`)
 
 MIT license.
+
+## LangChain
+```python
+from aegis_buy.langchain_adapter import get_tools
+tools = get_tools()  # buy_get, procure, trust_gate, spend_stats
+```
