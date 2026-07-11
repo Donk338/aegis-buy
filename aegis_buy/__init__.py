@@ -3,7 +3,7 @@
 Pay for machine-economy APIs safely: pre-payment trust gate (Aegis hub),
 local spend policy, sqlite receipts ledger.
 """
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 from .policy import SpendPolicy
 from .ledger import Ledger

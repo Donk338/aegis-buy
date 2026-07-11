@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aegis-buy"
-version = "0.1.0"
+version = "0.1.1"
 description = "Trust-gated x402 buyer client — pay for machine-economy APIs safely (pre-payment trust gate, local spend policy, receipts ledger). Powered by Aegis (aegis.borisinc.com)."
 readme = "README.md"
 license = {text = "MIT"}

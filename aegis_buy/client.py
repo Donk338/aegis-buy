@@ -249,7 +249,10 @@ class BuyClient:
             return {"ok": False, "blocked": True,
                     "reason": (f"budget ${budget:.6f} exceeds policy "
                                f"max_per_call_usd ${self.policy.max_per_call_usd:.6f}")}
-        return self.get(f"{self.hub}/procure", {"need": need, "budget": budget})
+        # the hub applies its own trust-gating to upstreams; gating the hub itself
+        # would require the hub to self-list (integrity: it never does) — skip.
+        return self.get(f"{self.hub}/procure", {"need": need, "budget": budget},
+                        _skip_gate=True)
 
     def stats(self) -> dict:
         return self.ledger.stats()
