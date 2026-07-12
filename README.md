@@ -1,10 +1,18 @@
 # aegis-buy
 
-**Trust-gated buyer client for the x402 machine economy.** Your agent wants to pay
-APIs with USDC over HTTP 402 — this package makes sure it never pays the wrong
-service, the wrong amount, or more than you allowed.
+**The trust layer for agent spending.** Wallets answer *"can my agent pay?"* —
+aegis-buy answers *"should it pay, and did it get what it paid for?"*
 
-Powered by [Aegis](https://aegis.borisinc.com), the trusted agent-commerce hub.
+Before your agent spends a cent: a **trust gate backed by real delivery
+verification** ([Aegis](https://aegis.borisinc.com) actually buys from sellers
+with real USDC to prove they deliver — the only x402 index that does), a
+**local spend policy** (per-call/daily caps, tier floors, allow/deny lists),
+and an **Ed25519-signed receipt** for every purchase. Procurement mode is
+capture-on-delivery: state a need and a budget, and you are never charged
+for non-delivery.
+
+Works with any funded Base wallet key — including one from Coinbase Agentic
+Wallets — on top of your wallet, not instead of it.
 
 ```
 probe (free) -> parse price -> Aegis trust gate -> local spend policy -> pay -> receipt
@@ -12,6 +20,18 @@ probe (free) -> parse price -> Aegis trust gate -> local spend policy -> pay -> 
 
 Every step before "pay" is free and local. Nothing settles unless the service
 passes the trust gate **and** your policy caps.
+
+## Why not just a wallet?
+
+Agent wallets (Coinbase Agentic Wallets, AgentCash, Bedrock AgentCore) give your
+agent the *ability* to pay and cap *how much*. None of them answer whether the
+seller on the other side is real: in the x402 ecosystem roughly half of listed
+endpoints are unreachable at any given time, and "challenge-honest,
+delivery-broken" sellers settle your payment and 404 the paid retry. aegis-buy
+gates on the only signal that catches that — verified paid deliveries — and its
+trust verdicts conform to the x402 trust-provider extension wire format
+(`x402-trust-evaluation-v0.1`), so the same data can gate settlements
+server-side as the extension lands.
 
 ## Install
 
