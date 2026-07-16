@@ -1,26 +1,23 @@
-"""DRY-RUN: an agent buys flowers (via a florist gift card) for a busy human — human-in-the-loop, no real money."""
-from aegis_buy.services import ServiceBuyClient, Order
+"""DRY-RUN: an AUTONOMOUS buyer's agent buys flowers (florist gift card) for a busy human.
+No human gate (buyer's choice); spend cap still protects against runaway spend; MoR = Bitrefill."""
+from aegis_buy.services import ServiceBuyClient
 from aegis_buy.services.bitrefill import BitrefillAdapter
 
 def run():
-    client = ServiceBuyClient(BitrefillAdapter(live=False), live=False, approver="dave@demo")
-    need = "flowers gift for partner budget 50"
-    quotes = client.quote(need, budget=50.0)
-    print("1) AGENT SEARCHED (MoR provider, trust-gated):")
-    for q in quotes[:5]: print(f"     {q.sku:<22} {q.title:<32} ${q.price_usd}")
-    order = client.propose(quotes[0], need)
-    print("\n2) AGENT PROPOSES (STOPS for human):\n    ", order.summary()["message"])
-    print("\n3) HUMAN CONFIRMS -> execute (dry-run):")
-    client.approve(order); order = client.execute(order)
-    print("     status:", order.status)
-    print("     delivery_proof:", order.delivery_proof)
-    print("     receipt_sha256:", order.receipt["receipt_sha256"], "| dry_run:", order.receipt["dry_run"])
-    print("\n4) GATE PROOF — execute WITHOUT human approval:")
-    o2 = client.propose(quotes[0], need)
-    try:
-        client.execute(o2); print("     !! executed without approval (BUG)")
-    except PermissionError as e:
-        print("     refused ->", e)
+    # Buyer's human gave the agent a mandate + $40 cap + funded wallet -> fully autonomous:
+    client=ServiceBuyClient(BitrefillAdapter(live=False), max_purchase_usd=40, require_approval=False, approver="buyer-agent")
+    quotes=client.quote("flowers gift for partner", budget=50.0)
+    cheap=min(quotes,key=lambda q:q.price_usd); pricey=max(quotes,key=lambda q:q.price_usd)
+    print("AUTONOMOUS BUY (no human step — buyer configured it):")
+    o=client.execute(client.propose(cheap,"flowers"))
+    print("  bought:",o.quote.title,"->",o.status,"| code:",o.delivery_proof["code"],
+          "| autonomous:",o.receipt["autonomous"],"| receipt:",o.receipt["receipt_sha256"][:16])
+    print("SPEND-CAP guard (runaway protection, not a 'may they buy' gate):")
+    try: client.execute(client.propose(pricey,"flowers"))
+    except PermissionError as e: print("  stopped:",e)
+    print("LIVE (real money) needs the buyer's provider key:")
+    live=ServiceBuyClient(BitrefillAdapter(live=True), require_approval=False, live=True)
+    try: live.execute(live.propose(cheap,"flowers"))
+    except PermissionError as e: print("  ",e)
 
-if __name__ == "__main__":
-    run()
+if __name__=="__main__": run()
