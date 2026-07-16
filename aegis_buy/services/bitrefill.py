@@ -1,14 +1,14 @@
-"""Bitrefill MoR adapter — live against api.bitrefill.com/v2 (Bearer). Falls back to a
-dry-run catalog when no key. execute_live runs the real invoice->pay->code flow; it is
-executed by the BUYER's agent in the buyer's environment (funded Bitrefill account)."""
-import hashlib, httpx
+"""Bitrefill MoR adapter (api.bitrefill.com/v2). Two live pay paths:
+ - "balance": auto-pay from a funded Bitrefill balance.
+ - crypto (e.g. "usdc_base"): create a crypto invoice, buyer's WALLET pays the returned
+   address/amount on-chain, then collect() polls for the redemption code. Agent-native, no pre-funding.
+The on-chain send is the buyer's wallet (pay_fn) — this adapter never holds or sends funds itself."""
+import hashlib, time, httpx
 from . import ServiceAdapter, Quote
 _BASE="https://api.bitrefill.com/v2"
 _FALLBACK=[("giftcard-flowers-25","1-800-Flowers gift card $25",25.0,"digital"),
            ("giftcard-flowers-50","1-800-Flowers gift card $50",50.0,"digital"),
-           ("giftcard-amazon-25","Amazon gift card $25",25.0,"digital"),
-           ("giftcard-doordash-25","DoorDash gift card $25",25.0,"digital"),
-           ("esim-global-1gb","Global eSIM 1GB / 7d",4.5,"digital")]
+           ("giftcard-amazon-25","Amazon gift card $25",25.0,"digital")]
 class BitrefillAdapter(ServiceAdapter):
     name="bitrefill"
     def __init__(self, api_key=None, live=False, base=_BASE):
@@ -35,7 +35,7 @@ class BitrefillAdapter(ServiceAdapter):
                         if amt<=budget and (best is None or amt>best[0]): best=(amt, pk.get("id"))
                     if best:
                         out.append(Quote("bitrefill", best[1], f"{name} {best[0]:g} {p.get('currency','')}".strip(),
-                                         best[0], "USDC", "digital", "Bitrefill (Merchant of Record)",
+                                         best[0], "USDC","digital","Bitrefill (Merchant of Record)",
                                          {"product_id":pid,"package_id":best[1]}))
                     if len(out)>=6: break
                 if out: return out
@@ -44,20 +44,39 @@ class BitrefillAdapter(ServiceAdapter):
     def verify(self, order):
         return {"delivered":True,"type":"redemption_code",
                 "code":"DRYRUN-"+hashlib.sha256(order.id.encode()).hexdigest()[:12].upper(),"note":"dry-run"}
-    def execute_live(self, order):
+    def _collect_order(self, c, inv):
+        try: oid=inv["orders"][0]["id"]
+        except Exception: return {"tx":inv.get("id"),"delivery":{"delivered":False,"status":inv.get("status"),"detail":str(inv)[:140]}}
+        od=(c.get(f"{self.base}/orders/{oid}", headers=self._h()).json() or {}).get("data",{})
+        red=od.get("redemption_info") or {}
+        return {"tx":inv.get("id"),"delivery":{"delivered":bool(red.get("code")),"type":"redemption_code",
+                "code":red.get("code"),"instructions":red.get("instructions"),"status":od.get("status")}}
+    def execute_live(self, order, pay_method="usdc_base", refund_address=None):
         if not self.api_key:
             raise PermissionError("no Bitrefill API key — set one from bitrefill.com/account/developers")
         raw=order.quote.raw or {}; item={"product_id":raw.get("product_id"),"quantity":1}
         if raw.get("package_id"): item["package_id"]=raw["package_id"]
         elif raw.get("value") is not None: item["value"]=raw["value"]
+        body={"products":[item]}
         with httpx.Client(timeout=45) as c:
-            inv=c.post(f"{self.base}/invoices", headers=self._h(),
-                       json={"products":[item],"payment_method":"balance","auto_pay":True})
-            data=(inv.json() or {}).get("data",{})
-            if data.get("status")!="complete":
-                return {"tx":data.get("id"),"delivery":{"delivered":False,"status":data.get("status"),"detail":inv.text[:180]}}
-            oid=data["orders"][0]["id"]
-            od=(c.get(f"{self.base}/orders/{oid}", headers=self._h()).json() or {}).get("data",{})
-            red=od.get("redemption_info") or {}
-            return {"tx":data.get("id"),"delivery":{"delivered":True,"type":"redemption_code",
-                    "code":red.get("code"),"instructions":red.get("instructions")}}
+            if pay_method=="balance":
+                body.update({"payment_method":"balance","auto_pay":True})
+                inv=(c.post(f"{self.base}/invoices", headers=self._h(), json=body).json() or {}).get("data",{})
+                return self._collect_order(c, inv)
+            body["payment_method"]=pay_method
+            if refund_address: body["refund_address"]=refund_address
+            inv=(c.post(f"{self.base}/invoices", headers=self._h(), json=body).json() or {}).get("data",{})
+            pay=inv.get("payment") or {}
+            return {"tx":None,"pending":True,"invoice_id":inv.get("id"),
+                    "delivery":{"delivered":False,"status":inv.get("status"),
+                                "payment":{"address":pay.get("address"),"amount":pay.get("price"),
+                                           "currency":pay.get("currency"),"network":pay_method}}}
+    def collect(self, invoice_id, tries=20, delay=6):
+        with httpx.Client(timeout=30) as c:
+            for _ in range(tries):
+                inv=(c.get(f"{self.base}/invoices/{invoice_id}", headers=self._h()).json() or {}).get("data",{})
+                if (inv.get("orders") or []) and inv["orders"][0].get("id"):
+                    r=self._collect_order(c, inv)
+                    if r["delivery"].get("delivered"): return r
+                time.sleep(delay)
+        return {"delivery":{"delivered":False,"status":"timeout"}}
