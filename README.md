@@ -140,3 +140,29 @@ MIT license.
 from aegis_buy.langchain_adapter import get_tools
 tools = get_tools()  # buy_get, procure, trust_gate, spend_stats
 ```
+
+## Agent framework tools (LangChain / CrewAI)
+
+Give any agent safe, spend-capped access to the x402 machine economy:
+
+```bash
+pip install aegis-buy[langchain]   # or aegis-buy[crewai]
+export AEGIS_BUYER_KEY=0x...       # funded Base-USDC wallet (optional — free tools work without)
+```
+
+```python
+# LangChain
+from aegis_buy.frameworks.langchain_tools import get_aegis_tools
+tools = get_aegis_tools()   # aegis_discover (free), aegis_trust_check, aegis_paid_get, aegis_procure
+
+# CrewAI
+from aegis_buy.frameworks.crewai_tools import get_aegis_tools
+```
+
+Every paid action is bounded by a local `SpendPolicy` — default $0.05/call, $1.00/day,
+provisional-or-better sellers only (`AEGIS_MAX_PER_CALL_USD`, `AEGIS_MAX_PER_DAY_USD`,
+`AEGIS_MIN_TIER`) — with a pre-payment trust gate against the Aegis registry.
+No key configured: paid tools return an instructive message instead of spending.
+
+The `aegis_buy.services` layer (real-world purchases via Merchant-of-Record providers,
+take-rate settlement) also ships in this package from 0.2.0.
