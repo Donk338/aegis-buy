@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aegis-buy"
-version = "0.2.0"
+version = "0.2.1"
 description = "Trust-gated x402 buyer client — pay for machine-economy APIs safely (pre-payment trust gate, local spend policy, receipts ledger). Powered by Aegis (aegis.borisinc.com)."
 readme = "README.md"
 license = {text = "MIT"}
@@ -13,8 +13,13 @@ authors = [{name = "Aegis", email = "ouroboros@borisinc.com"}]
 keywords = ["x402", "agent-commerce", "usdc", "base", "micropayments", "mcp", "langchain", "crewai", "agent-tools"]
 dependencies = [
     "httpx",
-    "x402>=2",
+    # x402[evm] — NOT bare x402. The EVM signer is an optional extra upstream,
+    # so a clean `pip install aegis-buy` produced a client that raised
+    # "ImportError: EVM signers require eth_account and web3" on the FIRST
+    # purchase, before constructing a single payment. Found 2026-07-28.
+    "x402[evm]>=2",
     "eth-account",
+    "web3",
     "cryptography",
 ]
 

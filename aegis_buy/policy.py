@@ -4,7 +4,14 @@ import os
 from urllib.parse import urlparse
 
 DEFAULT_PATH = "~/.aegis-buy/policy.json"
-TIER_RANK = {"unverified": 0, "provisional": 1, "trusted": 2}
+# Aegis's real tier ladder, from aegis/verify.py:159-163 —
+#   trusted >=80 (and delivery_rate >=0.8) > verified >=60 > provisional >=35
+#   > flagged >=1 > unverified 0
+# "verified" and "flagged" were MISSING here, so TIER_RANK.get(tier, 0)
+# scored every verified service as 0 and the default min_tier="provisional"
+# blocked them. That was 1,909 of 2,500 registry services — 76% — refused by
+# the client whose whole job is to buy from them. Found 2026-07-28.
+TIER_RANK = {"unverified": 0, "flagged": 1, "provisional": 2, "verified": 3, "trusted": 4}
 TRUST_MODES = ("basic", "strict", "off")
 
 
