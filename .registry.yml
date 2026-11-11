@@ -1,0 +1,7 @@
+category: code
+purpose: publishable Python SDK - agent-side trust gate, spend policy and Ed25519 receipts for paying x402/Aegis-listed services
+owner: system
+reconcile: n/a - library, not a running service
+inherits: true
+last_audited: 2026-07-21T15:44:27Z
+by: estate-loop-sonnet-boris
