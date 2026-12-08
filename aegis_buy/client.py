@@ -24,6 +24,36 @@ PAYMENT_REQUIRED_HEADER = "payment-required"
 PAYMENT_RESPONSE_HEADER = "payment-response"
 
 
+# ---- rail identity -------------------------------------------------------
+# A 402 may quote many networks; this buyer can only ever sign EVM, on the one
+# network it registered a scheme for. Quote aliases also differ between x402 v1
+# ("base") and v2 ("eip155:8453"), so both spellings must resolve to one
+# identity: otherwise a v1 quote looks foreign, and — worse — a rail we cannot
+# sign at all (solana:*, algorand:*, a testnet) gets priced as if it were ours.
+# Pricing a rail we cannot sign is how a buyer believes it can afford something
+# and then fails at signing time with the money already committed upstream.
+NETWORK_ALIASES = {
+    "base": "eip155:8453",
+    "eip155:8453": "eip155:8453",
+    "base-sepolia": "eip155:84532",
+    "eip155:84532": "eip155:84532",
+}
+
+
+def canonical_network(network: str | None) -> str | None:
+    """Map a quoted network id onto the single identity we register."""
+    n = (network or "").strip().lower()
+    if not n:
+        return None
+    return NETWORK_ALIASES.get(n, n)
+
+
+def offered_networks(pr: dict | None) -> list[str]:
+    """Every distinct network a 402 quotes, for an honest refusal message."""
+    accepts = (pr or {}).get("accepts") or []
+    return sorted({str(a.get("network")) for a in accepts if a.get("network")})
+
+
 def make_buyer(private_key: str, network: str):
     """x402 client that pays upstreams from the buyer wallet (routing.py pattern)."""
     from eth_account import Account
@@ -32,8 +62,14 @@ def make_buyer(private_key: str, network: str):
     from x402.mechanisms.evm import EthAccountSigner
     from x402.mechanisms.evm.exact import ExactEvmScheme
 
+    signer = EthAccountSigner(Account.from_key(private_key))
+    canon = canonical_network(network)
+    # Register every spelling of that one chain ("base" and "eip155:8453" are the
+    # same chain, and servers quote both) — never a second chain.
+    names = sorted({network, canon} | {k for k, v in NETWORK_ALIASES.items() if v == canon})
     c = x402ClientSync()
-    c.register(network, ExactEvmScheme(EthAccountSigner(Account.from_key(private_key))))
+    for name in [n for n in names if n]:
+        c.register(name, ExactEvmScheme(signer))
     return PaymentRoundTripper(x402HTTPClientSync(c))
 
 
@@ -63,22 +99,27 @@ def decode_payment_required(header_value: str) -> dict:
 
 
 def parse_price_usd(pr: dict, network: str) -> float | None:
-    """Best-priced accept for our network (else any), USDC 6dp -> USD."""
-    accepts = pr.get("accepts") or []
+    """Cheapest accept ON OUR NETWORK, USDC 6dp -> USD. None if we can't sign any.
+
+    Returns None when the 402 quotes only rails we cannot sign (solana:*,
+    algorand:*, another EVM chain). That is deliberate: an unpriced resource is
+    blocked by SpendPolicy ("price unknown — refusing to pay blind"), whereas a
+    price borrowed from a foreign rail lets the buy through policy and then dies
+    at signing time, or pays a chain the signer never agreed to.
+    """
+    ours_id = canonical_network(network)
     amounts = []
-    for a in accepts:
+    for a in (pr or {}).get("accepts") or []:
+        if canonical_network(a.get("network")) != ours_id:
+            continue
         amt = a.get("amount") or a.get("maxAmountRequired") or a.get("max_amount_required")
         if amt is None:
             continue
         try:
-            usd = int(str(amt)) / (10 ** USDC_DECIMALS)
+            amounts.append(int(str(amt)) / (10 ** USDC_DECIMALS))
         except (TypeError, ValueError):
             continue
-        amounts.append((a.get("network") == network, usd))
-    if not amounts:
-        return None
-    ours = [u for match, u in amounts if match]
-    return min(ours) if ours else min(u for _, u in amounts)
+    return min(amounts) if amounts else None
 
 
 class BuyClient:
@@ -181,20 +222,37 @@ class BuyClient:
             res["reason"] = f"expected 402, got {probe.status_code}"
             return res
 
-        # 2. parse price from payment-required header
+        # 2. parse price — only rails this buyer can sign
         hdr = probe.headers.get(PAYMENT_REQUIRED_HEADER)
-        price = None
+        pr = None
         if hdr:
             try:
-                price = parse_price_usd(decode_payment_required(hdr), self.network)
+                pr = decode_payment_required(hdr)
             except Exception:
-                price = None
+                pr = None
+        price = parse_price_usd(pr, self.network) if isinstance(pr, dict) else None
         if price is None:  # some servers put requirements in the 402 body
             try:
-                price = parse_price_usd(probe.json(), self.network)
+                body_pr = probe.json()
             except Exception:
-                price = None
+                body_pr = None
+            if isinstance(body_pr, dict):
+                pr = pr or body_pr
+                price = parse_price_usd(body_pr, self.network)
         res["price_usd"] = price
+
+        # 2b. no signable rail -> refuse now, naming what was offered. Cheaper and
+        # more honest than letting a foreign price through policy and dying at
+        # signing time (the Phantom/Solana `exact` class of failure).
+        # An undecodable/unpriced 402 falls through to SpendPolicy, which blocks
+        # it as "price unknown"; only a decodable 402 quoting foreign rails is
+        # refused here, by name.
+        if price is None and offered_networks(pr):
+            res.update(blocked=True, reason=(
+                f"no signable rail: 402 offers {offered_networks(pr)} "
+                f"but this buyer signs {self.network} (EVM only)"))
+            self.ledger.record(url, None, "blocked", receipt={"reason": res["reason"]})
+            return res
 
         # 3. trust gate (skipped for the gate's own hub calls to avoid recursion)
         tier = None
